@@ -1,0 +1,42 @@
+int a = 0;
+
+int f(int b) {
+    a = a + 1;
+    return b;
+}
+
+int main() {
+    printf("24371301\n");
+
+    if (0 && f(1)) {
+        a = a + 100;
+    }
+    if (1 || f(1)) {
+        ;
+    }
+    printf("%d\n", a);
+
+    if (1 && f(1)) {
+        a = a + 10;
+    }
+    if (0 || f(1)) {
+        a = a + 20;
+    }
+    printf("%d\n", a);
+
+    if (!0) {
+        a = a + 1;
+    }
+
+    int b = 0;
+    int c = 0;
+    while (b < 5 && c < 20) {
+        b = b + 1;
+        if (b == 3 || b == 4) {
+            continue;
+        }
+        c = c + b;
+    }
+    printf("%d %d %d\n", a, b, c);
+    return 0;
+}

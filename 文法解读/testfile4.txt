@@ -1,0 +1,27 @@
+const char s1[4] = "OK";
+
+char f(char a) {
+    return a;
+}
+
+int main() {
+    printf("24371301\n");
+    char s2[4] = "Hi";
+    char a = f('B');
+    int b = 2;
+
+    switch (b) {
+        case 1:
+            printf("1\n");
+            break;
+        case 2:
+            printf("2\n");
+            break;
+        default:
+            printf("0\n");
+            break;
+    }
+
+    printf("%c %c %c\n", a, s1[0], s2[0]);
+    return 0;
+}

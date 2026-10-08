@@ -1,0 +1,35 @@
+const int n = 5;
+const int ca[2] = {};
+const int cb[5] = {1, 2, 3};
+int ga[3];
+int gb[5] = {5, 4, 3, 2, 1};
+
+int getsum(int a[], int n) {
+    int i = 0;
+    int sum = 0;
+    while (i < n) {
+        sum = sum + a[i];
+        i = i + 1;
+    }
+    return sum;
+}
+
+int calc(int a[], int b, int c) {
+    return a[0] + b + c;
+}
+
+int main() {
+    printf("24371301\n");
+    int a[3] = {};
+    int b[3] = {7};
+    int c[4] = {1, 2, 3, 4};
+    int d[2];
+    d[0] = 9;
+    d[1] = 8;
+
+    printf("%d %d %d %d %d %d %d %d\n",
+           getsum(gb, n), cb[0] + cb[1] + cb[2],
+           ca[0], ga[1], a[2], b[2], d[0] + d[1],
+           calc(c, c[1], 10));
+    return 0;
+}

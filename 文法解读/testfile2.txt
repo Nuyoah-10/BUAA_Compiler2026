@@ -1,0 +1,54 @@
+int main() {
+    printf("24371301\n");
+
+    int number = get_int();
+    int sum = 0, index = 0, score = 0;
+
+    {
+        int number = 2;
+        printf("%d\n", number);
+    }
+
+    if (number < 0) {
+        score = 100;
+    }
+    else {
+        score = score + 1;
+    }
+
+    if (number > 0) {
+        score = score + 2;
+    }
+
+    if (number <= 5) {
+        score = score + 4;
+    }
+
+    if (number >= 5) {
+        score = score + 8;
+    }
+
+    if (number == 5) {
+        score = score + 16;
+    }
+
+    if (number != 4) {
+        score = score + 32;
+    }
+
+    while (index <= number) {
+        index = index + 1;
+        if (index == 2) {
+            continue;
+        }
+        if (index >= 5) {
+            break;
+        }
+        sum = sum + index;
+    }
+
+    number + 1;
+    ;
+    printf("%d %d %d\n", number, sum, score);
+    return 0;
+}

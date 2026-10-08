@@ -1,0 +1,59 @@
+int a;
+int b = 1;
+int c = 2, d = 3, e = 4;
+const int f = 5;
+const int g = 6, h = 7, m = 8;
+
+void print() {
+    printf("3\n");
+    return ;
+}
+
+void printvar(int input) {
+    printf("%d\n",input);
+    return ;
+}
+
+int getsum(int input1, int input2, int input3) {
+    return input1 + input2 + input3;
+}
+
+int staticfun() {
+    static int n;
+    n = n + 1;
+    return n;
+}
+
+int main() {
+    printf("24371301\n");
+    {
+    }
+    {
+        a = 9;
+        b = 2;
+        if (b == 2) {
+            c = 10;
+        }
+        else {
+            c = 11;
+        }
+        while (e > 0) {
+            e = e - 1;
+        }
+    }
+    int sum = getsum(a,b,c);
+    printvar(e);
+    print();
+
+    int result = (a + b - c) * d % f + (e + f) / g;
+    int result2 = +a + -b;
+
+    printvar(sum);
+    
+
+    int static1 = staticfun();
+    int static2 = staticfun();
+    printvar(static1);
+    printvar(static2);
+    return 0;
+}

@@ -1,5 +1,5 @@
 package error;
-
+//单个错误
 public class CompileError {
     private final int line;
     private final char code;

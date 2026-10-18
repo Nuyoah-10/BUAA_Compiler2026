@@ -1,5 +1,5 @@
 package error;
-
+//所有错误
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -21,6 +21,6 @@ public class ErrorRecorder {
     }
 
     public void report(int line, char code) {
-        errors.put(line, new CompileError(line, code));
+        errors.putIfAbsent(line, new CompileError(line, code));
     }
 }

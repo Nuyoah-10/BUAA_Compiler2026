@@ -1,6 +1,7 @@
 package utils;
 
 import error.CompileError;
+import frontend.ast.AstNode;
 import frontend.lexer.Token;
 import frontend.lexer.TokenType;
 
@@ -15,6 +16,7 @@ import java.util.List;
 public class IOHandler {
     private static final Path INPUT_PATH = Path.of("testfile.txt");
     private static final Path LEXER_OUTPUT_PATH = Path.of("lexer.txt");
+    private static final Path PARSER_OUTPUT_PATH = Path.of("parser.txt");
     private static final Path ERROR_OUTPUT_PATH = Path.of("error.txt");
 
     public static String readInput() throws IOException {
@@ -23,6 +25,7 @@ public class IOHandler {
 
     public static void clearOutput() throws IOException {
         Files.writeString(LEXER_OUTPUT_PATH,"",StandardCharsets.UTF_8);
+        Files.writeString(PARSER_OUTPUT_PATH,"",StandardCharsets.UTF_8);
         Files.writeString(ERROR_OUTPUT_PATH,"",StandardCharsets.UTF_8);
     }
 
@@ -35,6 +38,10 @@ public class IOHandler {
                 }
             }
         }
+    }
+
+    public static void writeParser(AstNode root) throws IOException {
+        Files.writeString(PARSER_OUTPUT_PATH, root.toParserOutput(), StandardCharsets.UTF_8);
     }
 
     public static void writeErrors(List<CompileError> errors) throws IOException {

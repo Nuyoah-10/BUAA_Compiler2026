@@ -1,6 +1,8 @@
 import error.ErrorRecorder;
+import frontend.ast.nodes.CompUnitNode;
 import frontend.lexer.Lexer;
 import frontend.lexer.Token;
+import frontend.parser.Parser;
 import utils.IOHandler;
 
 import java.io.IOException;
@@ -15,8 +17,11 @@ public class Compiler {
         Lexer lexer = new Lexer(input, errorRecorder);
 
         List<Token> tokens = lexer.getTokens();
+        Parser parser = new Parser(tokens, errorRecorder);
+        CompUnitNode root = parser.parseCompUnit();
+
         if (errorRecorder.isEmpty()) {
-            IOHandler.writeTokens(tokens);
+            IOHandler.writeParser(root);
         }
         else {
             IOHandler.writeErrors(errorRecorder.getErrors());

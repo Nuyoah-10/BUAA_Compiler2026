@@ -23,6 +23,8 @@ public class IOHandler {
     private static final Path PARSER_OUTPUT_PATH = Path.of("parser.txt");
     private static final Path SYMBOL_OUTPUT_PATH = Path.of("symbol.txt");
     private static final Path ERROR_OUTPUT_PATH = Path.of("error.txt");
+    private static final Path IR_OUTPUT_PATH = Path.of("ir.txt");
+    private static final Path MIPS_OUTPUT_PATH = Path.of("mips.txt");
 
     //开关
     private static final boolean LEXER_OUTPUT = false;
@@ -38,6 +40,8 @@ public class IOHandler {
         Files.writeString(PARSER_OUTPUT_PATH,"",StandardCharsets.UTF_8);
         Files.writeString(SYMBOL_OUTPUT_PATH,"",StandardCharsets.UTF_8);
         Files.writeString(ERROR_OUTPUT_PATH,"",StandardCharsets.UTF_8);
+        Files.writeString(IR_OUTPUT_PATH, "", StandardCharsets.UTF_8);
+        Files.writeString(MIPS_OUTPUT_PATH, "", StandardCharsets.UTF_8);
     }
 
     public static void writeTokens(List<Token> tokens) throws IOException {
@@ -73,6 +77,14 @@ public class IOHandler {
                 }
             }
         }
+    }
+
+    public static void writeIr(String text) throws IOException {
+        Files.writeString(IR_OUTPUT_PATH, text, StandardCharsets.UTF_8);
+    }
+
+    public static void writeMips(String text) throws IOException {
+        Files.writeString(MIPS_OUTPUT_PATH, text, StandardCharsets.UTF_8);
     }
 
     public static void writeErrors(List<CompileError> errors) throws IOException {

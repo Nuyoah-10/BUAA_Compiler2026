@@ -7,16 +7,19 @@ import frontend.parser.Parser;
 import frontend.semantic.SemanticAnalyzer;
 import frontend.semantic.SemanticResult;
 import midend.IrGenerator;
-import midend.IrOptimizer;
 import midend.IrPrinter;
 import midend.ir.IrModule;
+import optimizer.Optimizer;
 import utils.IOHandler;
 
 import java.io.IOException;
 import java.util.List;
 
 public class Compiler {
-    private static final boolean OPTIMIZE = false;
+    //竞速默认开启，关闭时使用 -Dcompiler.optimize=false
+    private static final boolean OPTIMIZE =
+            Boolean.parseBoolean(System.getProperty("compiler.optimize", "true"));
+
     public static void main(String[] args) throws IOException {
         IOHandler.clearOutput();
 
@@ -30,6 +33,13 @@ public class Compiler {
 
         SemanticAnalyzer analyzer = new SemanticAnalyzer(errorRecorder);
         SemanticResult result = analyzer.analyze(root);
+        /*
+        int x
+        {
+            int x = 3;
+        } 中端接收到不同的符号对象
+
+         */
 
         if (errorRecorder.isEmpty()) {
             IOHandler.writeTokens(tokens);
@@ -38,7 +48,8 @@ public class Compiler {
 
             IrModule module = new IrGenerator(result).generate(root);
             if (OPTIMIZE) {
-                new IrOptimizer().optimize(module);
+                new Optimizer().generate(module);
+                return;
             }
             IOHandler.writeIr(new IrPrinter().print(module));
             IOHandler.writeMips(new MipsGenerator().generate(module));

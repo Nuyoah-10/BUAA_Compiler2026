@@ -69,22 +69,36 @@ public class MipsGenerator {
     }
 
     //获得对象的地址
+    //分类
+    //int g[3] = {10, 20, 30};    // 全局数组
+    //
+    //int first(int p[]) {        // p 是数组形参
+    //    return p[0];            //first栈帧有一个地址槽，保存a的首地址
+    //}
+    //
+    //int main() {
+    //    int a[3] = {1, 2, 3};   // 局部数组   main的栈帧里有空间保存1.2.3
+    //    printf("%d", first(a));
+    //    return 0;
+    //}
     private void address(IrModule.Arg arg, String reg) {
         if (arg.kind == IrModule.ArgKind.TEMP) {
             load(arg, reg);//结果等已经是地址,从临时槽读取地址即可
             return;
         }
         IrModule.Obj obj = arg.obj;
-        if (obj.global) {
+        if (obj.global) { //全局对象，通过标签取得地址
             text.append("  la ").append(reg).append(", ").append(obj.name).append("\n");
             return;
         }
         if (obj.isArray() && obj.symbol.isParam()) {
-            // 数组形参槽里—调用者数组首地址
+            // 数组形参，从自己槽里读出地址
+            //数组形参的栈偏移只能找到存地址的槽
+            //还必须读取一次，才能找到真正的数组
             lw(reg, frame.objectOffset(obj), "$sp");
         }
-        else {
-            addiu(reg, "$sp", frame.objectOffset(obj));//// 普通局部对象的地址就是 sp + offset
+        else { // 普通局部对象的地址就是 sp + offset
+            addiu(reg, "$sp", frame.objectOffset(obj));
         }
     }
 

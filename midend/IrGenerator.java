@@ -23,6 +23,7 @@ public class IrGenerator {
     private final SemanticResult sem;
     private final ConstEval constants;//算好的编译期的值
     private final IrModule module = new IrModule();//正在生成的整个IR程序
+    // 同名变量各自对应独立存储
     private final Map<ObjectSymbol, IrModule.Obj> objects = new HashMap<>();//ObjectSymbol → IR Obj 的对应关系
     private final Deque<IrModule.Arg> breakLabels = new ArrayDeque<>();
     private final Deque<IrModule.Arg> continueLabels = new ArrayDeque<>();
@@ -115,10 +116,12 @@ public class IrGenerator {
             return IrModule.Arg.obj(obj);
         }
         return index(addressOf(obj), expr(index));
+        //addressof生成数组首地址，expr生成下标值，index计算最终地址
     }
 
     private IrModule.Arg addressOf(IrModule.Obj obj) {//取得对象收地址
         IrModule.Arg result = temp(obj.type);
+        //(ADDRESS, a, _, %t0)
         emit(IrModule.Op.ADDRESS, IrModule.Arg.obj(obj), null, result);
         return result;
     }
@@ -127,6 +130,7 @@ public class IrGenerator {
     private IrModule.Arg index(IrModule.Arg base, IrModule.Arg offset) {
         //result保存地址，type保存该地址指向的元素类型
         IrModule.Arg result = temp(base.type.getElement());
+        //(INDEX, %t0, 2, %t1)
         emit(IrModule.Op.INDEX, base, offset, result);
         return result;
     }
@@ -236,6 +240,8 @@ public class IrGenerator {
             for (BranchNode exp : params.getNodes("Exp")) {
                 args.add(expr(exp));// 先把全部实参计算完 f(x+1,3)
             }
+            //LOAD x → %t0
+            //CALL _f_add，参数列表为 [%t0, 5]，返回值放 %t1
         }
         current.maxArgs = Math.max(current.maxArgs, args.size());
         ValueType type = symbol.getType();
@@ -263,6 +269,7 @@ public class IrGenerator {
     }
 
     //声明和初始化,建立IR对象，初始化
+    //decl处理一整条声明
     private void decl(BranchNode node) {
         //常量变量分别处理
         BranchNode constDecl = node.getChild("ConstDecl");
@@ -278,6 +285,7 @@ public class IrGenerator {
         }
     }
 
+    //处理其中一个变量或常量的定义
     private void define(BranchNode def, BranchNode init, boolean constant) {
         ObjectSymbol symbol = (ObjectSymbol) sem.getSymbol(def);
         ValueType type = symbol.getType();
@@ -567,6 +575,7 @@ public class IrGenerator {
         current.tempCount = tempId;
         current = old;
     }
+
     private ValueType functionType(BranchNode node) {
         if (node.getToken(TokenType.CHARTK) != null) {
             return ValueType.CHAR;

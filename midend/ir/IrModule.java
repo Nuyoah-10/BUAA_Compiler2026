@@ -1,17 +1,21 @@
 package midend.ir;
 
 /*
-IrModule  整个程序
-Obj       有存储空间的对象
-Str       字符串常量
-Arg       指令操作数
-Ins       指令
-Fun       函数
+定义一个 IR 模块长什么样
+中端所有处理（生成、遍历、优化、翻译）共享
 */
 
 /*
-定义一个 IR 模块长什么样
-中端所有处理（生成、遍历、优化、翻译）共享
+IrModule  整个程序
+Obj       有存储空间的对象
+Str       字符串常量
+Fun       函数
+- 形参
+- 局部对象
+- 指令 Ins
+  - 操作码
+  - 三个操作字段 Arg
+  - 可选实参列表
 */
 
 import frontend.semantic.ValueType;

@@ -4,10 +4,13 @@ import midend.IrOptimizer;
 import midend.IrPrinter;
 import midend.ir.IrModule;
 import midend.ir.IrModule.Fun;
+import optimizer.ir.Differences;
 import optimizer.ir.Functions;
 import optimizer.ir.GlobalValues;
+import optimizer.ir.Guards;
 import optimizer.ir.LinearCombine;
 import optimizer.ir.Loops;
+import optimizer.ir.Products;
 import optimizer.ir.ScalarPass;
 import optimizer.ir.Storage;
 import optimizer.mips.OptimizedMipsGenerator;
@@ -39,14 +42,20 @@ public class Optimizer {
             for (Fun f : module.funcs) {
                 boolean simplified = pass.run(f);
                 changed |= simplified;
-                if (round == 0 || round == 2) changed |= new LinearCombine(f).run();
+                if (round == 0 || round == 2) {
+                    changed |= new Products(f).run();
+                    changed |= new LinearCombine(f).run();
+                }
                 changed |= GlobalValues.run(f, functions.pureNames());
+                if (round == 0) changed |= ScalarPass.shareDivision(f);
+                if (round == 1) changed |= new Differences(f).run();
                 if (round == 1 || !simplified) changed |= Storage.splitArrays(f);
             }
             changed |= functions.propagateArguments(module);
             changed |= functions.foldCalls(module);
-            if (!changed) break;
+            if (round >= 1 && !changed) break;
         }
+        for (Fun f : module.funcs) if (Guards.run(f)) pass.run(f);
         functions.prune(module);
         new IrOptimizer().optimize(module);
         for (Fun f : module.funcs) ScalarPass.foldOffsets(f);

@@ -27,7 +27,7 @@ final class Inliner {
     }
 
     private boolean small(Fun f) {
-        if (f.code.isEmpty() || f.code.size() > 32) return false;
+        if (f.code.isEmpty() || f.code.size() > 80) return false;
         for (Obj o : f.locals) if (o.isArray() && !o.symbol.isParam()) return false;
         for (Ins i : f.code) {
             if (i.op == CALL || i.op == RETURN && i.a == null && f.type != ValueType.VOID) return false;

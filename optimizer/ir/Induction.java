@@ -64,25 +64,28 @@ final class Induction {
 
     // 已经通过入口判断，步长正好为 1 且界限不变，循环末尾只需判断是否相等。
     boolean reachesBound(int h, int branch, int start, int back) {
-        if (back - start < 3 || branch < h + 3 || branch > h + 4) return false;
+        if (back - start < 3 || branch < h + 3) return false;
         List<Ins> code = f.code;
         Ins counter = code.get(h + 1), cmp = code.get(branch - 1);
         if (counter.op != LOAD || !scalar(counter.a) || counter.a.type != ValueType.INT
                 || (cmp.op != LT && cmp.op != GT) || !from(cmp.a, counter)
                 || !from(code.get(branch).a, cmp)) return false;
-        Obj bound = null;
-        if (branch == h + 4) {
-            Ins load = code.get(h + 2);
-            if (load.op != LOAD || !scalar(load.a) || !from(cmp.b, load)) return false;
-            bound = load.a.obj;
-        } else if (!imm(cmp.b)) return false;
+        // n - 1、n / 2、n * m 也可以作为上界，只要参与计算的局部标量不变。
+        Set<Obj> bound = new HashSet<>();
+        for (int k = h + 2; k < branch - 1; k++) {
+            Ins i = code.get(k);
+            if (i.op == LOAD && scalar(i.a)) bound.add(i.a.obj);
+            else if (!ScalarPass.COMPUTE.contains(i.op)) return false;
+            if (from(i.a, counter) || from(i.b, counter)) return false;
+        }
+        if (from(cmp.b, counter) || bound.contains(counter.a.obj)) return false;
         Ins read = code.get(back - 3), step = code.get(back - 2), store = code.get(back - 1);
         if (read.op != LOAD || read.a.obj != counter.a.obj
                 || step.op != (cmp.op == LT ? ADD : SUB) || !from(step.a, read)
                 || !imm(step.b) || step.b.value != 1 || store.op != STORE
                 || store.c.obj != counter.a.obj || !from(store.a, step)) return false;
         for (Ins i : code.subList(start, back - 3)) {
-            if (i.op == STORE && (i.c.obj == counter.a.obj || bound != null && i.c.obj == bound)) return false;
+            if (i.op == STORE && (i.c.obj == counter.a.obj || bound.contains(i.c.obj))) return false;
         }
         return true;
     }
@@ -106,6 +109,7 @@ final class Induction {
         LoopMemory fixed = new LoopMemory();
         fixed.collect(once);
         Map<List<?>, Arg> pointers = new HashMap<>();
+        Map<List<?>, Integer> offsets = new HashMap<>();
         for (int k = 0; k < end - 3; k++) {
             Ins i = body.get(k);
             if (i.op != INDEX || i.c.type != ValueType.INT || variant.contains(i.a.temp)
@@ -124,7 +128,15 @@ final class Induction {
             Collections.reverse(path);
             List<Object> key = new ArrayList<>();
             key.add(fixed.key(i.a));
-            for (Ins op : path) {
+            // a[j-1]、a[j]、a[j+1] 共用同一个指针，常量差值留给 lw/sw。
+            int offset = 0, common = path.size();
+            while (common > 0) {
+                Ins op = path.get(common - 1);
+                if (op.op == MUL || !imm(op.b)) break;
+                offset += op.op == ADD ? op.b.value : -op.b.value;
+                common--;
+            }
+            for (Ins op : path.subList(0, common)) {
                 boolean left = variant.contains(op.a.temp);
                 Arg rhs = left ? op.b : op.a;
                 key.add(op.op);
@@ -132,7 +144,13 @@ final class Induction {
                 key.add(fixed.key(rhs));
             }
             if (pointers.containsKey(key)) {
-                body.set(k, new Ins(LOAD, pointers.get(key), null, i.c));
+                int bytes = (offset - offsets.get(key)) * 4;
+                Arg addr = bytes == 0 ? i.c : Arg.temp(f.tempCount++, ValueType.INT);
+                body.set(k, new Ins(LOAD, pointers.get(key), null, addr));
+                if (bytes != 0) {
+                    body.add(++k, new Ins(ADD, addr, number(bytes), i.c));
+                    end++;
+                }
                 continue;
             }
             if (pointers.size() >= 4) continue;
@@ -151,9 +169,12 @@ final class Induction {
             Obj p = new Obj(symbol, name, ValueType.INT, 1, false, List.of());
             f.locals.add(p);
             pointers.put(key, Arg.obj(p));
+            offsets.put(key, offset);
             once.add(new Ins(STORE, address, null, Arg.obj(p)));
             body.set(k, new Ins(LOAD, Arg.obj(p), null, i.c));
-            Arg next = emit(body, ADD, i.c, stride);
+            // 首次用到指针的分支未必执行，回边从指针变量取当前值。
+            Arg current = emit(body, LOAD, Arg.obj(p), null);
+            Arg next = emit(body, ADD, current, stride);
             body.add(new Ins(STORE, next, null, Arg.obj(p)));
         }
     }

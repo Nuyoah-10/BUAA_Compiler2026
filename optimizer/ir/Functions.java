@@ -21,6 +21,7 @@ public final class Functions {
         for (Fun f : m.funcs) inliner.run(f, functions);
         prune(m);
         localize(m);
+        new GlobalScalars().run(m);
         for (Fun f : m.funcs) if (candidate(f)) pure.add(f.name);
         // 从候选集合中反复剔除调用非纯函数的成员，保留纯递归调用环。
         boolean changed;

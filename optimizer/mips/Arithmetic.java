@@ -1,10 +1,23 @@
 package optimizer.mips;
 
 import midend.ir.IrModule.Op;
+import java.util.Map;
 
 // 本类只生成寄存器运算。输入不占用 t2、t8、t9，结果允许覆盖输入。
 final class Arithmetic {
     private final StringBuilder out;
+    Map<Integer, String> constants = Map.of();
+    private int signOf = -1;
+
+    void resetSign() {
+        signOf = -1;
+    }
+
+    // t9 专用于被除数的符号位。同一基本块中连续求不同的商时可复用。
+    private void sign(String x, int id) {
+        if (id < 0 || signOf != id) emit("srl $t9, " + x + ", 31");
+        signOf = id;
+    }
 
     Arithmetic(StringBuilder out) {
         this.out = out;
@@ -26,12 +39,25 @@ final class Arithmetic {
         return n >= Short.MIN_VALUE && n <= Short.MAX_VALUE;
     }
 
+    String constant(int n, String scratch) {
+        if (n == 0) return "$zero";
+        String r = constants.get(n);
+        if (r != null) return r;
+        emit("li " + scratch + ", " + n);
+        return scratch;
+    }
+
     void add(String d, String x, int n) {
         if (n == 0) move(d, x);
         else if (fits(n)) emit("addiu " + d + ", " + x + ", " + n);
         else {
-            emit("li $t8, " + n);
-            emit("addu " + d + ", " + x + ", $t8");
+            if (x.equals("$sp")) {
+                emit("li $t8, " + n);
+                emit("addu " + d + ", " + x + ", $t8");
+            } else {
+                String r = constant(n, "$t8");
+                emit("addu " + d + ", " + x + ", " + r);
+            }
         }
     }
 
@@ -67,6 +93,10 @@ final class Arithmetic {
     }
 
     boolean immediate(Op op, String d, String x, int n) {
+        return immediate(op, d, x, n, -1);
+    }
+
+    boolean immediate(Op op, String d, String x, int n, int id) {
         switch (op) {
             case ADD: add(d, x, n); return true;
             case SUB: add(d, x, -n); return true;
@@ -104,24 +134,47 @@ final class Arithmetic {
             case DIV:
             case MOD:
                 if (n == 0 || n == -1) return false;
-                divide(d, x, n, op == Op.MOD);
+                divide(d, x, n, op == Op.MOD, id);
                 return true;
             default: return false;
         }
     }
 
-    private void divide(String d, String x, int n, boolean remainder) {
+    static boolean shiftProduct(int n) {
+        return n == 0 || Integer.bitCount(n) == 1 || Integer.bitCount(-n) == 1
+                || n > 1 && (Integer.bitCount(n - 1) == 1 || Integer.bitCount(n + 1) == 1);
+    }
+
+    // 选择误差足够小的最短移位。舍入误差乘 |x| 后不能跨过下一个商。
+    static int shift(long m) {
+        for (int s = 0; s <= 30; s++) {
+            long scale = 1L << (32 + s);
+            if (factor(m, s) * m - scale <= (2L << s)) return s;
+        }
+        throw new IllegalArgumentException();
+    }
+
+    static long factor(long m, int shift) {
+        return ((1L << (32 + shift)) + m - 1) / m;
+    }
+
+    private void divide(String d, String x, int n, boolean remainder, int id) {
         long m = Math.abs((long) n);
         if (m == 1) {
             move(d, remainder ? "$zero" : x);
             return;
         }
         int k = 63 - Long.numberOfLeadingZeros(m);
-        if (remainder && m == 2) {
-            emit("srl $t8, " + x + ", 31");
-            emit("addu $t9, " + x + ", $t8");
-            emit("andi $t9, $t9, 1");
-            emit("subu " + d + ", $t9, $t8");
+        if (remainder && m <= 65536 && (m & (m - 1)) == 0) {
+            if (k == 1) sign(x, id);
+            else {
+                resetSign();
+                emit("sra $t9, " + x + ", 31");
+                emit("srl $t9, $t9, " + (32 - k));
+            }
+            emit("addu $t8, " + x + ", $t9");
+            emit("andi $t8, $t8, " + (m - 1));
+            emit("subu " + d + ", $t8, $t9");
             return;
         }
         boolean power = (m & (m - 1)) == 0;
@@ -136,29 +189,22 @@ final class Arithmetic {
             emit("addu $t8, " + x + ", $t8");
             emit("sra " + q + ", $t8, " + k);
         } else {
-            // 选择误差足够小的最短移位。舍入误差乘 |x| 后不能跨过下一个商。
-            int shift = 0;
-            long scale, factor;
-            do {
-                scale = 1L << (32 + shift);
-                factor = (scale + m - 1) / m;
-                if (factor * m - scale <= (2L << shift)) break;
-                shift++;
-            } while (true);
-            emit("li $t8, " + (int) factor);
-            emit("mult " + x + ", $t8");
+            int shift = shift(m);
+            int factor = (int) factor(m, shift);
+            String r = constant(factor, "$t8");
+            emit("mult " + x + ", " + r);
             emit("mfhi $t8");
-            if ((int) factor < 0) emit("addu $t8, $t8, " + x);
+            if (factor < 0) emit("addu $t8, $t8, " + x);
             if (shift > 0) emit("sra $t8, $t8, " + shift);
-            emit("srl $t9, " + x + ", 31");
+            sign(x, id);
             emit("addu " + q + ", $t8, $t9");
         }
         if (remainder) {
             // x % n 与 x % |n| 相同。
             if (power) emit("sll $t8, $t2, " + k);
             else if (!immediate(Op.MUL, "$t8", "$t2", (int) m)) {
-                emit("li $t8, " + m);
-                emit("mul $t8, $t2, $t8");
+                String r = constant((int) m, "$t8");
+                emit("mul $t8, $t2, " + r);
             }
             emit("subu " + d + ", " + x + ", $t8");
         } else if (n < 0) emit("subu " + d + ", $zero, " + d);

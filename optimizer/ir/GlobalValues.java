@@ -58,18 +58,33 @@ public final class GlobalValues {
                     if (i.op == STORE) {
                         if (i.a.type == i.c.type) values.put(keys[k], i.a);
                         else values.remove(keys[k]);
-                    } else if (i.op != LOAD) values.putIfAbsent(keys[k], i.c);
+                    } else values.putIfAbsent(keys[k], i.c);
                 }
                 changed |= !values.equals(exit.put(b, values));
             }
         } while (changed);
 
+        // 只沿单一前驱的正向边转发数组读值。跨写入、调用和循环回边时重新加载。
+        Map<Block, Map<Integer, Arg>> memory = new HashMap<>();
         for (Block b : flow.blocks) {
-            if (b == entry || !exit.containsKey(b)) continue;
-            Map<Object, Arg> values = merge(b, exit);
+            if (!exit.containsKey(b)) continue;
+            Map<Integer, Arg> reads = new HashMap<>();
+            if (b != entry && b.prev.size() == 1 && memory.containsKey(b.prev.get(0)))
+                reads.putAll(memory.get(b.prev.get(0)));
+            memory.put(b, reads);
+            Map<Object, Arg> values = b == entry ? new HashMap<>() : merge(b, exit);
             for (int k = b.start; k < b.end; k++) {
-                if (keys[k] == null) continue;
                 Ins i = f.code.get(k);
+                if (i.op == ZERO || i.op == CALL || i.op == SYSTEM || i.op == STORE && !scalar(i.c))
+                    reads.clear();
+                if (i.op == LOAD && temp(i.a)) {
+                    Arg old = reads.putIfAbsent(i.a.temp, i.c);
+                    if (old != null && old.type == i.c.type) {
+                        f.code.set(k, new Ins(CAST, old, null, i.c));
+                        changed = true;
+                    }
+                }
+                if (keys[k] == null) continue;
                 if (i.op == STORE) {
                     values.remove(keys[k]);
                     continue;

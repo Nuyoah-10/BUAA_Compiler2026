@@ -1,5 +1,6 @@
 package optimizer.mips;
 
+import frontend.semantic.ValueType;
 import midend.ir.IrModule.*;
 import optimizer.ir.Flow;
 import java.util.*;
@@ -13,6 +14,7 @@ final class RegisterPlan {
     private final String[] reg;
     private final int[] offsets;
     private final Map<Obj, Integer> arrays = new LinkedHashMap<>();
+    final Map<Integer, String> constants = new LinkedHashMap<>();
     final Map<String, Integer> saved = new LinkedHashMap<>();
     final int frameSize;
     final int memoOffset;
@@ -26,6 +28,7 @@ final class RegisterPlan {
         uses = new int[flow.size];
         tail = new boolean[f.code.size()];
         int[] weight = new int[flow.size];
+        Map<Integer, Map<Integer, Integer>> copies = new HashMap<>();
         int[] partner = new int[flow.size];
         int[] benefit = new int[flow.size];
         Arrays.fill(partner, -1);
@@ -46,6 +49,8 @@ final class RegisterPlan {
                 if (d >= 0) {
                     int src = copySource(i);
                     if (src >= 0 && src != d) {
+                        copies.computeIfAbsent(d, key -> new LinkedHashMap<>()).merge(src, cost, Integer::sum);
+                        copies.computeIfAbsent(src, key -> new LinkedHashMap<>()).merge(d, cost, Integer::sum);
                         if (cost >= benefit[d]) {
                             partner[d] = src;
                             benefit[d] = cost;
@@ -130,6 +135,47 @@ final class RegisterPlan {
                 offset += 4;
             }
         }
+        // 着色完成后再检查复制指令，允许同一变量和多处读写共用颜色。
+        for (int v : order) {
+            if (reg[v] == null || !copies.containsKey(v) || flow.blocks.get(0).in.get(v)) continue;
+            busy.clear();
+            for (int n : graph.get(v)) if (reg[n] != null) busy.add(reg[n]);
+            Map<String, Integer> scores = new LinkedHashMap<>();
+            copies.get(v).forEach((n, w) -> {
+                if (reg[n] != null) scores.merge(reg[n], w, Integer::sum);
+            });
+            for (String r : scores.keySet()) {
+                if (busy.contains(r) || across.get(v) && !SAVED.contains(r)) continue;
+                if (scores.get(r) > scores.getOrDefault(reg[v], 0)) reg[v] = r;
+            }
+        }
+        // 两端当前的颜色互相冲突时，再尝试一起换到一个空闲寄存器。
+        for (int v : order) {
+            int u = partner[v];
+            if (u < 0 || u >= v || partner[u] != v || benefit[v] < 8 || reg[u] == null || reg[v] == null
+                    || reg[u].equals(reg[v]) || graph.get(v).contains(u)
+                    || flow.blocks.get(0).in.get(v) || flow.blocks.get(0).in.get(u)) continue;
+            if (copies.get(v).keySet().stream().anyMatch(n -> reg[v].equals(reg[n]))
+                    || copies.get(u).keySet().stream().anyMatch(n -> reg[u].equals(reg[n]))) continue;
+            busy.clear();
+            for (int n : graph.get(v)) busy.add(reg[n]);
+            for (int n : graph.get(u)) busy.add(reg[n]);
+            for (String r : pool) {
+                if (busy.contains(r) || (across.get(v) || across.get(u)) && !SAVED.contains(r)) continue;
+                if (SAVED.contains(r) && !f.name.equals("main") && !SAVED.contains(reg[u]) && !SAVED.contains(reg[v])) break;
+                reg[u] = reg[v] = r;
+                break;
+            }
+        }
+        // 返回值若只在下一条指令读取，直接使用 v0。
+        for (int k = 0; k + 1 < f.code.size(); k++) {
+            Ins i = f.code.get(k);
+            if ((i.op != CALL && i.op != SYSTEM) || !Flow.temp(i.c) || uses[i.c.temp] != 1) continue;
+            BitSet next = new BitSet();
+            flow.addUses(next, f.code.get(k + 1));
+            if (next.get(i.c.temp)) reg[i.c.temp] = "$v0";
+        }
+        cacheConstants(f, pool, depth);
         Set<Obj> usedArrays = new HashSet<>();
         for (Ins i : f.code) if (i.op == ADDRESS) usedArrays.add(i.a.obj);
         for (Obj obj : f.locals) {
@@ -139,6 +185,12 @@ final class RegisterPlan {
             }
         }
         if (!f.name.equals("main")) {
+            for (String r : constants.values()) {
+                if (SAVED.contains(r)) {
+                    saved.put(r, offset);
+                    offset += 4;
+                }
+            }
             for (String r : reg) {
                 if (r != null && SAVED.contains(r) && !saved.containsKey(r)) {
                     saved.put(r, offset);
@@ -153,6 +205,44 @@ final class RegisterPlan {
         memoOffset = offset;
         if (memo) offset += (1 + f.params.size()) * 4;
         frameSize = (offset + 7) & ~7;
+    }
+
+    // 只用未参与着色的寄存器，优先保存内层循环中反复装入的乘法系数。
+    private void cacheConstants(Fun f, List<String> pool, int[] depth) {
+        Set<String> used = new HashSet<>(Arrays.asList(reg));
+        boolean call = f.code.stream().anyMatch(i -> i.op == CALL);
+        List<String> free = new ArrayList<>();
+        for (String r : pool) {
+            if (used.contains(r)) continue;
+            if (SAVED.contains(r) || !call) free.add(r);
+        }
+        if (free.isEmpty()) return;
+        Map<Integer, Integer> score = new LinkedHashMap<>();
+        for (int k = 0; k < f.code.size(); k++) {
+            Ins i = f.code.get(k);
+            if (depth[k] == 0) continue;
+            int weight = 1 << Math.min(9, depth[k] * 3);
+            if (i.op == MUL && (Flow.imm(i.a) || Flow.imm(i.b))) {
+                int n = Flow.imm(i.a) ? i.a.value : i.b.value;
+                if (!Arithmetic.shiftProduct(n)) score.merge(n, weight, Integer::sum);
+            } else if ((i.op == DIV || i.op == MOD) && Flow.imm(i.b)) {
+                int m = Math.abs(i.b.value);
+                if (m <= 1 || Integer.bitCount(m) == 1) continue;
+                int factor = (int) Arithmetic.factor(m, Arithmetic.shift(m));
+                score.merge(factor, weight * 2, Integer::sum);
+                if (i.op == MOD && !Arithmetic.shiftProduct(m)) score.merge(m, weight, Integer::sum);
+            } else if ((i.op == EQ || i.op == NE || i.op == SUB) && Flow.imm(i.a)) {
+                score.merge(i.a.value, weight, Integer::sum);
+            } else if ((i.op == EQ || i.op == NE || i.op == ADD && !Arithmetic.fits(i.b.value))
+                    && Flow.imm(i.b)) score.merge(i.b.value, weight, Integer::sum);
+        }
+        score.remove(0);
+        List<Integer> order = new ArrayList<>(score.keySet());
+        order.sort(Comparator.comparingInt(n -> -score.get(n)));
+        for (int k = 0; k < Math.min(order.size(), free.size()); k++) {
+            if (SAVED.contains(free.get(k)) && !f.name.equals("main") && score.get(order.get(k)) < 16) break;
+            constants.put(order.get(k), free.get(k));
+        }
     }
 
     // 复制点上两边的值相同，之后若有一方被改写，会在新定义处建立冲突。
@@ -185,10 +275,12 @@ final class RegisterPlan {
         Ins i = f.code.get(k);
         if (f.name.equals("main") || i.args.size() > 4 || k + 1 >= f.code.size()) return false;
         // 栈帧回收后不能把本帧中数组的地址传给下一函数。
-        for (Arg a : i.args) if (a.isArray()) return false;
+        if (i.args.stream().anyMatch(Arg::isArray)
+                && f.locals.stream().anyMatch(o -> o.isArray() && !o.symbol.isParam())) return false;
         Ins ret = f.code.get(k + 1);
-        return ret.op == RETURN && Flow.temp(ret.a) && Flow.temp(i.c)
-                && ret.a.temp == i.c.temp && f.type == i.c.type;
+        if (ret.op != RETURN) return false;
+        if (f.type == ValueType.VOID && ret.a == null && i.c == null) return true;
+        return Flow.temp(ret.a) && Flow.temp(i.c) && ret.a.temp == i.c.temp && f.type == i.c.type;
     }
 
     boolean incoming(Obj p) {

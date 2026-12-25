@@ -226,6 +226,8 @@ public final class Loops {
             out.add(new Ins(BRANCH, first.get(first.size() - 1).a, enter, null));
             out.add(code.get(branch + 1));
             out.add(new Ins(LABEL, enter, null, null));
+            if (exact && zero != null && code.get(branch - 1).op == LT)
+                new Periodic(f, once, repeated).run(zero, first.get(first.size() - 2).b);
             out.addAll(once);
             if (exact && zero != null && code.get(branch - 1).op == LT
                     && new LoopUnroll(f, out).run(init.c, first.get(first.size() - 2).b,

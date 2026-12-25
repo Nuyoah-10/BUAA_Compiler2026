@@ -74,8 +74,7 @@ public final class OptimizedMipsGenerator {
 
     private String read(Arg a, String scratch) {
         if (imm(a)) {
-            if (a.value == 0) return "$zero";
-            emit("li " + scratch + ", " + a.value);
+            return alu.constant(a.value, scratch);
         } else if (a.kind == ArgKind.LABEL) {
             emit("la " + scratch + ", " + a.name);
         } else {
@@ -112,6 +111,8 @@ public final class OptimizedMipsGenerator {
 
     private void function(Fun f) {
         fun = f;
+        alu.constants = Map.of();
+        alu.resetSign();
         division = null;
         plan = new RegisterPlan(f, cached.contains(f));
         MemoTable memo = cached.contains(f) ? new MemoTable(alu, f, plan.memoOffset) : null;
@@ -119,6 +120,7 @@ public final class OptimizedMipsGenerator {
         int modulus = new BinaryRecurrence(f).modulus();
         if (modulus != 0) WideProduct.emit(alu, f.name, modulus);
         int guard = earlyReturn(f);
+        int empty = guard < 0 ? emptyLoop(f) : -1;
         if (memo != null) memo.lookup();
         if (plan.frameSize != 0) alu.add("$sp", "$sp", -plan.frameSize);
         if (memo != null) memo.saveKeys();
@@ -136,17 +138,37 @@ public final class OptimizedMipsGenerator {
             }
             write(a, src, p.type == ValueType.CHAR);
         }
+        alu.constants = plan.constants;
+        plan.constants.forEach((n, r) -> emit("li " + r + ", " + n));
+        MultiplyAdd chain = new MultiplyAdd(f, plan.uses);
         boolean needsExit = false;
         for (int k = 0; k < f.code.size(); k++) {
+            if (k == empty) {
+                k += 2;
+                continue;
+            }
             if (k == guard) {
                 k += 4;
                 continue;
             }
             Ins i = f.code.get(k);
             Ins next = at(k + 1);
-            if (i.op == CALL || i.op == SYSTEM || i.op == LABEL || i.op == BRANCH
-                    || i.op == JUMP || i.op == MUL) division = null;
-            if (i.op == CALL) {
+            if (i.op == CALL || i.op == SYSTEM || i.op == LABEL || i.op == BRANCH || i.op == JUMP) {
+                division = null;
+                alu.resetSign();
+            }
+            if (i.op == MUL) division = null;
+            if (chain.fused.contains(k)) {
+                if (chain.first.containsKey(k)) emit("mtlo " + read(chain.first.get(k), "$t0"));
+                String x = read(i.a, "$t0"), y = read(i.b, "$t1");
+                emit("madd " + x + ", " + y);
+                if (chain.last.containsKey(k)) {
+                    Arg sum = chain.last.get(k);
+                    emit("mflo " + dest(sum));
+                    write(sum, dest(sum), false);
+                }
+                k++;
+            } else if (i.op == CALL) {
                 call(i, plan.tail[k]);
                 if (plan.tail[k]) k++;
             } else if (i.op == RETURN) {
@@ -190,9 +212,46 @@ public final class OptimizedMipsGenerator {
         }
     }
 
+    // 形参 n <= 0 时若直接返回累加器的初值，就不必建立栈帧。
+    private int emptyLoop(Fun f) {
+        if (f.name.equals("main") || f.type != ValueType.INT || plan.saved.isEmpty()) return -1;
+        Map<Integer, Integer> args = new HashMap<>();
+        Map<Obj, Integer> init = new HashMap<>();
+        int k = 0;
+        while (k < f.code.size()) {
+            Ins i = at(k);
+            if (i.op == LOAD && scalar(i.a) && i.c.type == ValueType.INT) {
+                int p = f.params.indexOf(i.a.obj);
+                if (p < 0 || p >= 4) return -1;
+                args.put(i.c.temp, p);
+            } else if (i.op == STORE && scalar(i.c) && imm(i.a) && !i.c.obj.symbol.isParam()) {
+                init.put(i.c.obj, Arg.imm(i.a.value, i.c.type).value);
+            } else if (i.op != ADDRESS) break;
+            k++;
+        }
+        if (k + 3 >= f.code.size()) return -1;
+        Ins cmp = at(k), br = at(k + 1), jump = at(k + 2), body = at(k + 3);
+        if (cmp.op != LT || !imm(cmp.a) || cmp.a.value != 0 || !temp(cmp.b) || !args.containsKey(cmp.b.temp)
+                || plan.uses[cmp.c.temp] != 1 || br.op != BRANCH || !same(br.a, cmp.c)
+                || jump.op != JUMP || body.op != LABEL || !body.a.name.equals(br.b.name)) return -1;
+        for (int j = k + 4; j + 2 < f.code.size(); j++) {
+            if (at(j).op != LABEL || !at(j).a.name.equals(jump.a.name)) continue;
+            Ins load = at(j + 1), ret = at(j + 2);
+            if (load.op != LOAD || !init.containsKey(load.a.obj) || ret.op != RETURN
+                    || !same(ret.a, load.c)) return -1;
+            String start = "_work" + f.name;
+            emit("bgtz $a" + args.get(cmp.b.temp) + ", " + start);
+            emit("li $v0, " + init.get(load.a.obj));
+            emit("jr $ra");
+            label(start);
+            return k;
+        }
+        return -1;
+    }
+
     // 递归出口若只比较形参并返回常量，就在建立栈帧之前处理。
     private int earlyReturn(Fun f) {
-        if (f.type != ValueType.INT || f.name.equals("main")) return -1;
+        if (f.type == ValueType.CHAR || f.name.equals("main")) return -1;
         int k = 0;
         Map<Integer, Integer> params = new HashMap<>();
         while (k < f.code.size()) {
@@ -206,10 +265,13 @@ public final class OptimizedMipsGenerator {
         if (k + 5 >= f.code.size()) return -1;
         Ins cmp = at(k), br = at(k + 1), jump = at(k + 2);
         Ins hit = at(k + 3), ret = at(k + 4), miss = at(k + 5);
-        if (cmp.op != EQ || !temp(cmp.a) || !params.containsKey(cmp.a.temp) || !imm(cmp.b)
+        if (!EnumSet.of(EQ, NE, LT, LE, GT, GE).contains(cmp.op)
+                || !temp(cmp.a) || !params.containsKey(cmp.a.temp)
+                || !imm(cmp.b) && !(temp(cmp.b) && params.containsKey(cmp.b.temp))
                 || plan.uses[cmp.c.temp] != 1 || br.op != BRANCH || !same(br.a, cmp.c)
                 || jump.op != JUMP || hit.op != LABEL || !br.b.name.equals(hit.a.name)
-                || ret.op != RETURN || !imm(ret.a) || miss.op != LABEL
+                || ret.op != RETURN || !(imm(ret.a) || f.type == ValueType.VOID && ret.a == null)
+                || miss.op != LABEL
                 || !jump.a.name.equals(miss.a.name)) return -1;
         for (Ins i : f.code) {
             if (i == br) continue;
@@ -217,8 +279,16 @@ public final class OptimizedMipsGenerator {
                     || i.op == BRANCH && i.b.name.equals(hit.a.name)) return -1;
         }
         String next = "_start" + f.name;
-        emit("bne $a" + params.get(cmp.a.temp) + ", " + read(cmp.b, "$t0") + ", " + next);
-        emit("li $v0, " + ret.a.value);
+        String x = "$a" + params.get(cmp.a.temp);
+        String y = temp(cmp.b) ? "$a" + params.get(cmp.b.temp) : read(cmp.b, "$t0");
+        if (cmp.op == EQ || cmp.op == NE) {
+            emit((cmp.op == EQ ? "bne " : "beq ") + x + ", " + y + ", " + next);
+        } else {
+            boolean swap = cmp.op == GT || cmp.op == LE;
+            alu.binary(LT, "$t1", swap ? y : x, swap ? x : y);
+            emit((cmp.op == LT || cmp.op == GT ? "beq " : "bne ") + "$t1, $zero, " + next);
+        }
+        if (ret.a != null) emit("li $v0, " + ret.a.value);
         emit("jr $ra");
         label(next);
         return k;
@@ -284,12 +354,17 @@ public final class OptimizedMipsGenerator {
                 nonzero = cmp.op == NE;
             } else {
                 boolean swap = cmp.op == GT || cmp.op == LE;
-                if (swap || !imm(cmp.b) || !alu.immediate(LT, "$t2", x, cmp.b.value)) {
-                    String r = read(cmp.b, "$t1");
-                    alu.binary(LT, "$t2", swap ? r : x, swap ? x : r);
+                if (swap && imm(cmp.b) && Arithmetic.fits(1L + cmp.b.value)) {
+                    alu.immediate(LT, "$t2", x, cmp.b.value + 1);
+                    nonzero = cmp.op == LE;
+                } else {
+                    nonzero = cmp.op == LT || cmp.op == GT;
+                    if (swap || !imm(cmp.b) || !alu.immediate(LT, "$t2", x, cmp.b.value)) {
+                        String r = read(cmp.b, "$t1");
+                        alu.binary(LT, "$t2", swap ? r : x, swap ? x : r);
+                    }
                 }
                 x = "$t2";
-                nonzero = cmp.op == LT || cmp.op == GT;
             }
         }
         emit((nonzero != invert ? "bne " : "beq ") + x + ", " + y + ", " + label);
@@ -442,7 +517,7 @@ public final class OptimizedMipsGenerator {
                     division = imm(b) ? null : i;
                 }
                 String x = read(a, "$t0");
-                if (!imm(b) || !alu.immediate(i.op, d, x, b.value)) {
+                if (!imm(b) || !alu.immediate(i.op, d, x, b.value, a.temp)) {
                     alu.binary(i.op, d, x, read(b, "$t1"));
                 }
         }

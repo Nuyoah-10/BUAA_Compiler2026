@@ -142,6 +142,27 @@ public final class ScalarPass {
         memory.clear();
     }
 
+    // 若取余写在除法前面，把同一个基本块内对应的常量除法移到取余前。
+    public static boolean shareDivision(Fun f) {
+        Map<List<?>, Integer> positions = new HashMap<>();
+        boolean changed = false;
+        for (int k = 0; k < f.code.size(); k++) {
+            Ins i = f.code.get(k);
+            if (i.op == LABEL || i.op == BRANCH || i.op == JUMP || i.op == RETURN) positions.clear();
+            if ((i.op != MOD && i.op != DIV) || !imm(i.b) || i.b.value < 2 || i.c.type != ValueType.INT) continue;
+            List<?> key = expression(i, DIV);
+            if (i.op == MOD) positions.putIfAbsent(key, k);
+            else if (positions.containsKey(key)) {
+                int pos = positions.remove(key);
+                f.code.remove(k);
+                f.code.add(pos, i);
+                positions.replaceAll((other, v) -> v >= pos ? v + 1 : v);
+                changed = true;
+            }
+        }
+        return changed;
+    }
+
     public boolean run(Fun f) {
         copies.clear();
         resetBlock();
